@@ -1,13 +1,14 @@
+import CoreGraphics
 import Foundation
 
-/// `KnockOpen --selftest` runs made-up vibrations through the detector.
+/// `KnockOpen --selftest` runs made-up vibrations through the detector and checks settings and shortcuts.
 enum SelfTest {
     static func run() -> Bool {
         var passed = true
-        func check(_ name: String, _ actual: [Int], _ expected: [Int]) {
+        func check<T: Equatable>(_ name: String, _ actual: T, _ expected: T) {
             let ok = actual == expected
             passed = passed && ok
-            print("  \(ok ? "ok  " : "FAIL") \(name): got \(actual), expected \(expected)")
+            print(ok ? "  ok   \(name)" : "  FAIL \(name): got \(actual), expected \(expected)")
         }
 
         check("still laptop", groups(seconds: 5, knocks: []), [])
@@ -20,7 +21,46 @@ enum SelfTest {
         check("slow movement", groups(seconds: 5, knocks: [], swayG: 0.5, swayHz: 2), [])
         check("long shaking", groups(seconds: 5, knocks: [], swayG: 0.6, swayHz: 30, swayFrom: 2, swayTo: 3.5), [])
         check("slower sensor", groups(seconds: 5, knocks: [3.0, 3.25], rate: 200), [2])
+
+        let id = "C6BA4D19-BB16-43CC-B596-AA81BDC37285"
+        let focus = AppleShortcut(id: id, name: "Focus (work)")
+        check("list of shortcuts", ShortcutsTool.parse("Focus (work) (\(id))\nnot a shortcut\n"), [focus])
+
+        let area = KeyCombo(keyCode: 21, flags: [.command, .shift, .capsLock], keyName: "4")
+        check("key names", area.text, "⇧⌘4")
+        check("key order", KeyPresser.events(for: area).map { keyCode(of: $0) }, [56, 55, 21, 21, 55, 56])
+        check("keys held", KeyPresser.events(for: area).map { heldKeys(in: $0) }, [
+            [.maskShift], [.maskShift, .maskCommand], [.maskShift, .maskCommand],
+            [.maskShift, .maskCommand], [.maskShift], [],
+        ])
+        let arrow = KeyCombo(keyCode: 126, flags: [.control, .function, .numericPad], keyName: "")
+        check("arrow name", arrow.text, "⌃↑")
+        check("arrow flags", KeyPresser.events(for: arrow)[1].flags.contains([.maskControl, .maskSecondaryFn, .maskNumericPad]), true)
+
+        var settings = AppSettings()
+        settings.threshold = 0.2
+        settings.actions = [2: .app(path: "/Applications/A.app"), 3: .keys(area), 4: .shortcut(focus)]
+        let saved = (try? JSONEncoder().encode(settings)) ?? Data()
+        check("settings saved and loaded", decode(saved), settings)
+
+        var upgraded = AppSettings()
+        upgraded.threshold = 0.2
+        upgraded.actions = [4: .app(path: "/Applications/A.app")]
+        let old = #"{"enabled":true,"threshold":0.2,"maxGap":0.45,"ignoreWhileTyping":true,"playSound":true,"appPaths":{"4":"/Applications/A.app"}}"#
+        check("settings from version 1.0", decode(Data(old.utf8)), upgraded)
         return passed
+    }
+
+    private static func decode(_ data: Data) -> AppSettings? {
+        return try? JSONDecoder().decode(AppSettings.self, from: data)
+    }
+
+    private static func keyCode(of event: CGEvent) -> Int64 {
+        return event.getIntegerValueField(.keyboardEventKeycode)
+    }
+
+    private static func heldKeys(in event: CGEvent) -> CGEventFlags {
+        return event.flags.intersection([.maskControl, .maskAlternate, .maskShift, .maskCommand])
     }
 
     /// Returns the size of each group of knocks the detector reports.

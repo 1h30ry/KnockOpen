@@ -34,8 +34,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>CFBundleName</key><string>KnockOpen</string>
     <key>CFBundleExecutable</key><string>KnockOpen</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.0</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>1.1</string>
+    <key>CFBundleVersion</key><string>2</string>
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
@@ -53,7 +53,7 @@ if ! xcrun swiftc -swift-version 5 -O -suppress-warnings -parse-as-library \
 fi
 codesign --force --sign - "$app"
 
-echo "Checking knock detection..."
+echo "Checking knock detection and shortcuts..."
 if ! "$binary" --selftest; then
     echo
     echo "A check failed. Copy everything above and send it to Claude."

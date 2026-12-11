@@ -1,6 +1,6 @@
 # KnockOpen
 
-Knock on your MacBook to open an app. KnockOpen is a macOS menu-bar app that reads the accelerometer built into Apple silicon MacBooks and opens the app you chose for 2, 3 or 4 knocks.
+Knock on your MacBook to open an app, press a keyboard shortcut or run a shortcut from Apple's Shortcuts app. KnockOpen is a macOS menu-bar app that reads the accelerometer built into Apple silicon MacBooks and does what you chose for 2, 3 or 4 knocks.
 
 ## Requirements
 
@@ -20,8 +20,13 @@ The script builds the app on your Mac, checks the knock detection and the sensor
 
 ## Set up
 
-1. Choose an app for 2, 3 or 4 knocks.
+1. Click **Choose** next to 2, 3 or 4 knocks and pick what it should do:
+   - **Open an App**
+   - **Press Keys**: record a keyboard shortcut, or pick a common one such as a screenshot. The keys go to whichever app is in front.
+   - **Run a Shortcut**: run one you made in Apple's Shortcuts app.
 2. Click **Calibrate** and knock five times.
+
+Pressing keys needs your permission: click **Allow** in KnockOpen's settings, then turn on KnockOpen under **Accessibility**. If it stops working after you reinstall, remove KnockOpen from that list and add it again.
 
 You can also set the sensitivity, the time between knocks, a sound, and whether KnockOpen opens at login. By default it ignores knocks while you're typing or clicking. Settings, Pause and Quit are under the hand icon in the menu bar.
 
@@ -32,10 +37,13 @@ You can also set the sensitivity, the time between knocks, a sound, and whether 
 | `MotionSensor.swift` | Wakes the accelerometer and reads it through IOKit HID |
 | `KnockDetector.swift` | Filters out gravity and slow movement, then counts knocks |
 | `KnockEngine.swift` | Passes sensor readings to the detector |
-| `AppModel.swift` | Saves settings, opens apps and runs calibration |
+| `AppModel.swift` | Saves settings, acts on knocks and runs calibration |
+| `KnockAction.swift` | What a group of knocks can do |
+| `Keyboard.swift` | Records and presses keyboard shortcuts |
+| `AppleShortcuts.swift` | Lists and runs shortcuts from the Shortcuts app |
 | `SettingsView.swift` | The settings window |
 | `KnockOpenApp.swift` | App startup and the menu-bar icon |
-| `Checks.swift` | The installer's detection test and sensor check |
+| `Checks.swift` | The installer's tests and sensor check |
 
 Apple doesn't document this sensor, so a macOS update could stop KnockOpen from working.
 

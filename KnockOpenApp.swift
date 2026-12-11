@@ -40,7 +40,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         item.menu = menu
         statusItem = item
 
-        if model.settings.appPaths.isEmpty {
+        if model.settings.actions.isEmpty {
             showSettings()
         }
     }
@@ -98,7 +98,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
         window?.makeKeyAndOrderFront(nil)
     }
 
+    func windowDidBecomeKey(_ notification: Notification) {
+        model?.refresh()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        model?.stopRecording()
+    }
+
     func windowWillClose(_ notification: Notification) {
+        model?.stopRecording()
         model?.setMeterRunning(false)
     }
 }

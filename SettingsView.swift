@@ -18,6 +18,10 @@ struct SettingsView: View {
         )
     }
 
+    private var needsPermission: Bool {
+        return !model.canPressKeys && model.settings.actions.values.contains { $0.isKeys }
+    }
+
     var body: some View {
         Form {
             Section {
@@ -27,9 +31,12 @@ struct SettingsView: View {
                     .foregroundStyle(.secondary)
             }
 
-            Section("Open an app") {
+            Section("When you knock") {
                 ForEach(AppModel.knockCounts, id: \.self) { count in
-                    AppRow(model: model, count: count)
+                    ActionRow(model: model, count: count)
+                }
+                if needsPermission {
+                    PermissionRow()
                 }
             }
 
@@ -85,30 +92,105 @@ struct SensorRow: View {
     }
 }
 
-struct AppRow: View {
+struct ActionRow: View {
     @ObservedObject var model: AppModel
     let count: Int
+
+    private var action: KnockAction? {
+        return model.settings.actions[count]
+    }
 
     var body: some View {
         HStack(spacing: 8) {
             Text("\(count) knocks")
                 .frame(width: 64, alignment: .leading)
-            if let path = model.settings.appPaths[count] {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: path))
-                    .resizable()
-                    .frame(width: 20, height: 20)
-                Text(AppModel.appName(path))
-                    .lineLimit(1)
+            if model.recordingCount == count {
+                Text("Press the keys you want…")
+                    .foregroundStyle(Color.accentColor)
                 Spacer()
-                Button("Test") { model.openApp(at: path) }
-                Button("Change…") { model.chooseApp(for: count) }
-                Button("Remove") { model.removeApp(for: count) }
+                Button("Cancel") { model.stopRecording() }
             } else {
-                Text("No app")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Button("Choose App…") { model.chooseApp(for: count) }
+                if let action = action {
+                    ActionLabel(model: model, action: action)
+                    Spacer()
+                    Button("Test") { model.test(action) }
+                } else {
+                    Text("Nothing yet")
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                }
+                menu
             }
+        }
+    }
+
+    private var menu: some View {
+        Menu(action == nil ? "Choose" : "Change") {
+            Button("Open an App…") { model.chooseApp(for: count) }
+            Menu("Press Keys") {
+                Button("Record Keys…") { model.startRecording(for: count) }
+                Divider()
+                ForEach(KeyPreset.all) { preset in
+                    Button("\(preset.title)  \(preset.combo.text)") {
+                        model.setAction(.keys(preset.combo), for: count)
+                    }
+                }
+            }
+            Menu("Run a Shortcut") {
+                if model.shortcuts.isEmpty {
+                    Text("No shortcuts found")
+                }
+                ForEach(model.shortcuts) { shortcut in
+                    Button(shortcut.name) { model.setAction(.shortcut(shortcut), for: count) }
+                }
+                Divider()
+                Button("Open the Shortcuts App") { model.openApp(at: "/System/Applications/Shortcuts.app") }
+            }
+            if action != nil {
+                Divider()
+                Button("Remove") { model.removeAction(for: count) }
+            }
+        }
+        .fixedSize()
+    }
+}
+
+struct ActionLabel: View {
+    @ObservedObject var model: AppModel
+    let action: KnockAction
+
+    var body: some View {
+        switch action {
+        case .app(let path):
+            Image(nsImage: NSWorkspace.shared.icon(forFile: path))
+                .resizable()
+                .frame(width: 20, height: 20)
+            Text(AppModel.appName(path))
+                .lineLimit(1)
+        case .keys(let combo):
+            Image(systemName: "keyboard")
+                .frame(width: 20, height: 20)
+            Text(combo.text)
+                .lineLimit(1)
+        case .shortcut(let shortcut):
+            Image(systemName: "square.stack.3d.up.fill")
+                .frame(width: 20, height: 20)
+            Text(model.currentName(of: shortcut))
+                .lineLimit(1)
+        }
+    }
+}
+
+struct PermissionRow: View {
+    var body: some View {
+        HStack {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+            Text("To press keys, KnockOpen must be on under Accessibility. If it's already on, remove it with the – button and add it again.")
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer()
+            Button("Allow…") { KeyPresser.askForPermission() }
         }
     }
 }

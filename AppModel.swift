@@ -11,8 +11,8 @@ struct AppSettings: Codable, Equatable {
     var maxGap = 0.45
     var ignoreWhileTyping = true
     var playSound = true
-    /// Number of knocks -> path of the app to open.
-    var appPaths: [Int: String] = [:]
+    /// Number of knocks -> what to do.
+    var actions: [Int: KnockAction] = [:]
 
     private static let storageKey = "settings"
 
@@ -27,6 +27,34 @@ struct AppSettings: Codable, Equatable {
     func save() {
         if let data = try? JSONEncoder().encode(self) {
             UserDefaults.standard.set(data, forKey: AppSettings.storageKey)
+        }
+    }
+}
+
+extension AppSettings {
+    private enum OldKeys: String, CodingKey {
+        case appPaths
+    }
+
+    /// Anything missing or unreadable keeps its default, so an update never wipes the rest.
+    init(from decoder: Decoder) throws {
+        self.init()
+        let saved = try decoder.container(keyedBy: CodingKeys.self)
+        func read<T: Decodable>(_ key: CodingKeys, _ fallback: T) -> T {
+            return (try? saved.decodeIfPresent(T.self, forKey: key)) ?? fallback
+        }
+        enabled = read(.enabled, enabled)
+        threshold = read(.threshold, threshold)
+        maxGap = read(.maxGap, maxGap)
+        ignoreWhileTyping = read(.ignoreWhileTyping, ignoreWhileTyping)
+        playSound = read(.playSound, playSound)
+        actions = read(.actions, actions)
+
+        // Version 1.0 could only open apps.
+        if !saved.contains(.actions) {
+            let old = try decoder.container(keyedBy: OldKeys.self)
+            let paths = (try? old.decodeIfPresent([Int: String].self, forKey: .appPaths)) ?? [:]
+            actions = paths.mapValues { KnockAction.app(path: $0) }
         }
     }
 }
@@ -80,10 +108,15 @@ final class AppModel: ObservableObject {
     @Published private(set) var lastEvent = "No knocks yet"
     @Published private(set) var calibration: CalibrationState = .idle
     @Published private(set) var opensAtLogin = false
+    @Published private(set) var shortcuts: [AppleShortcut] = []
+    @Published private(set) var canPressKeys = KeyPresser.isAllowed
+    /// The number of knocks whose keys are being recorded.
+    @Published private(set) var recordingCount: Int?
 
     let meter = Meter()
 
     private let engine = KnockEngine()
+    private let recorder = KeyRecorder()
     private var meterTimer: Timer?
     private var calibrationPeaks: [Double] = []
     private var calibrationRun = 0
@@ -127,7 +160,7 @@ final class AppModel: ObservableObject {
     }
 
     private func handleSequence(_ sequence: KnockSequence) {
-        guard settings.enabled, sequence.count > 1 else { return }
+        guard settings.enabled, sequence.count > 1, recordingCount == nil else { return }
         switch calibration {
         case .getReady, .listening: return
         case .idle, .finished: break
@@ -138,15 +171,112 @@ final class AppModel: ObservableObject {
             lastEvent = "Ignored \(sequence.count) knocks because you were typing or clicking"
             return
         }
-        guard let path = settings.appPaths[sequence.count] else {
-            lastEvent = "Heard \(sequence.count) knocks, but no app is set for that"
+        guard let action = settings.actions[sequence.count] else {
+            lastEvent = "Heard \(sequence.count) knocks, but nothing is set for that"
             return
         }
-        lastEvent = "Heard \(sequence.count) knocks, opening \(AppModel.appName(path))"
+        lastEvent = "Heard \(sequence.count) knocks, \(describe(action))"
         if settings.playSound {
             NSSound(named: "Pop")?.play()
         }
-        openApp(at: path)
+        perform(action)
+    }
+
+    // MARK: Actions
+
+    private func describe(_ action: KnockAction) -> String {
+        switch action {
+        case .app(let path): return "opening \(AppModel.appName(path))"
+        case .keys(let combo): return "pressing \(combo.text)"
+        case .shortcut(let shortcut): return "running \(currentName(of: shortcut))"
+        }
+    }
+
+    private func perform(_ action: KnockAction) {
+        switch action {
+        case .app(let path): openApp(at: path)
+        case .keys(let combo): pressKeys(combo)
+        case .shortcut(let shortcut): runShortcut(shortcut)
+        }
+    }
+
+    func test(_ action: KnockAction) {
+        guard case .keys(let combo) = action, KeyPresser.isAllowed else {
+            perform(action)
+            return
+        }
+        // The keys go to whichever app is in front, which right now is KnockOpen.
+        lastEvent = "Pressing \(combo.text) in 3 seconds. Switch to the app you want to try it in."
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            guard let self = self else { return }
+            self.lastEvent = "Pressed \(combo.text)"
+            self.perform(action)
+        }
+    }
+
+    func setAction(_ action: KnockAction, for count: Int) {
+        settings.actions[count] = action
+    }
+
+    func removeAction(for count: Int) {
+        settings.actions[count] = nil
+    }
+
+    /// Catches up with changes made in System Settings or the Shortcuts app.
+    func refresh() {
+        canPressKeys = KeyPresser.isAllowed
+        ShortcutsTool.list { [weak self] shortcuts in
+            DispatchQueue.main.async { [weak self] in
+                self?.shortcuts = shortcuts
+            }
+        }
+    }
+
+    // MARK: Keyboard shortcuts
+
+    func startRecording(for count: Int) {
+        recordingCount = count
+        recorder.start { [weak self] combo in
+            guard let self = self else { return }
+            self.recordingCount = nil
+            if let combo = combo {
+                self.setAction(.keys(combo), for: count)
+            }
+        }
+    }
+
+    func stopRecording() {
+        recorder.stop()
+        if recordingCount != nil {
+            recordingCount = nil
+        }
+    }
+
+    private func pressKeys(_ combo: KeyCombo) {
+        canPressKeys = KeyPresser.isAllowed
+        guard canPressKeys else {
+            lastEvent = "Could not press \(combo.text). Allow KnockOpen in System Settings > Privacy & Security > Accessibility."
+            return
+        }
+        KeyPresser.press(combo)
+    }
+
+    // MARK: Apple Shortcuts
+
+    /// The shortcut may have been renamed since it was chosen.
+    func currentName(of shortcut: AppleShortcut) -> String {
+        return shortcuts.first { $0.id == shortcut.id }?.name ?? shortcut.name
+    }
+
+    private func runShortcut(_ shortcut: AppleShortcut) {
+        let name = currentName(of: shortcut)
+        ShortcutsTool.run(shortcut) { [weak self] problem in
+            guard let problem = problem else { return }
+            DispatchQueue.main.async { [weak self] in
+                self?.lastEvent = "Could not run \(name): \(problem)"
+            }
+        }
     }
 
     // MARK: Apps
@@ -180,12 +310,8 @@ final class AppModel: ObservableObject {
         panel.allowsMultipleSelection = false
         panel.canChooseDirectories = false
         if panel.runModal() == .OK, let url = panel.url {
-            settings.appPaths[count] = url.path
+            setAction(.app(path: url.path), for: count)
         }
-    }
-
-    func removeApp(for count: Int) {
-        settings.appPaths[count] = nil
     }
 
     // MARK: Calibration
