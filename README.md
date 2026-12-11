@@ -50,3 +50,5 @@ Apple doesn't document this sensor, so a macOS update could stop KnockOpen from 
 ## Uninstall
 
 Turn off **Open KnockOpen at login**, quit the app, then delete `~/Applications/KnockOpen.app`.
+
+*claude make me an app, no mistakes pls*
